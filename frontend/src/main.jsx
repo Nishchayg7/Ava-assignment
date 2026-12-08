@@ -1,0 +1,49 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './styles.css';
+
+const API = 'http://127.0.0.1:8000/api';
+const colors = { Critical: '#fb7185', High: '#fbbf24', Normal: '#60a5fa' };
+
+function Metric({label, value, suffix=''}) { return <div className="metric"><span>{label}</span><strong>{value}{suffix}</strong></div>; }
+
+function Map({scenario, output, label}) {
+  const techById = Object.fromEntries(scenario.technicians.map(t=>[t.id,t]));
+  const jobById = Object.fromEntries(scenario.jobs.map(j=>[j.id,j]));
+  return <section className="map-card"><div className="card-head"><div><p className="eyebrow">{label}</p><h2>{output.algorithm === 'greedy' ? 'Greedy dispatch' : 'Batch optimal'}</h2></div><span className="badge">{output.metrics.fulfilled}/{output.metrics.jobs_total} jobs</span></div>
+    <svg viewBox="0 0 100 100" className="map" aria-label={`${label} allocation map`}>
+      <defs><pattern id={`grid-${label}`} width="10" height="10" patternUnits="userSpaceOnUse"><path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(148,163,184,.18)" strokeWidth=".35"/></pattern></defs>
+      <rect width="100" height="100" fill={`url(#grid-${label})`}/>
+      {output.assignments.map(a => { const t=techById[a.technician_id], j=jobById[a.job_id]; return <line key={a.job_id} x1={t.location.x} y1={100-t.location.y} x2={j.location.x} y2={100-j.location.y} className="route"/> })}
+      {scenario.jobs.map(j => <g key={j.id} transform={`translate(${j.location.x} ${100-j.location.y})`}><rect x="-2.6" y="-2.6" width="5.2" height="5.2" rx=".8" fill={colors[j.priority]} className="job"/><text y="-4.1" textAnchor="middle">{j.id.toUpperCase()}</text></g>)}
+      {scenario.technicians.map(t => <g key={t.id} transform={`translate(${t.location.x} ${100-t.location.y})`}><circle r="2.75" className="tech"/><text y=".95" textAnchor="middle" className="tech-letter">{t.name[0]}</text><text y="-4.3" textAnchor="middle">{t.id.toUpperCase()}</text></g>)}
+    </svg>
+    <div className="legend"><span><i className="round"/> Technician</span><span><i className="square"/> Job</span><span><i className="line"/> Assignment</span></div>
+    <div className="metrics"><Metric label="Fulfillment" value={output.metrics.fulfillment_rate} suffix="%"/><Metric label="Travel" value={output.metrics.total_distance} suffix=" units"/><Metric label="Avg. trip" value={output.metrics.average_distance} suffix=" units"/></div>
+  </section>
+}
+
+function AssignmentList({scenario, output}) { const jobs=Object.fromEntries(scenario.jobs.map(j=>[j.id,j])); const techs=Object.fromEntries(scenario.technicians.map(t=>[t.id,t])); return <div className="assignment-list">{output.assignments.map(a=><article className="assignment" key={a.job_id}><span className="dot" style={{background:colors[jobs[a.job_id].priority]}}/><div><b>{jobs[a.job_id].title}</b><small>{techs[a.technician_id].name} · {a.distance} units away</small></div><span className="status">Assigned</span></article>)}{output.unassigned.map(x=><article className="assignment muted" key={x.job_id}><span className="dot gray"/><div><b>{jobs[x.job_id].title}</b><small>{x.reason}</small></div><span className="status">Open</span></article>)}</div> }
+
+function App() {
+ const [scenario,setScenario]=useState(null), [comparison,setComparison]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState('');
+ const [jobDraft,setJobDraft]=useState({title:'New service call', required_skill:'HVAC', start_hour:12, end_hour:14, priority:'Normal', x:50, y:50});
+ const [techDraft,setTechDraft]=useState({name:'New technician', skills:'HVAC', shift_start:8, shift_end:17, x:50, y:35});
+ const compare=async(s)=>{const response=await fetch(`${API}/compare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(s)}); if(!response.ok) throw new Error('Allocation request failed'); const c=await response.json(); setScenario(s);setComparison(c);};
+ const load=async ()=>{setLoading(true); try { const s=await fetch(`${API}/scenario`).then(r=>r.json()); await compare(s); } catch {setError('Could not reach the API. Start FastAPI on port 8000.')} finally {setLoading(false)}};
+ const rerun=()=>compare(scenario).catch(()=>setError('Could not re-run the allocation.'));
+ const change=(setter,draft,key)=>(event)=>setter({...draft,[key]:event.target.value});
+ const addJob=(event)=>{event.preventDefault(); const job={...jobDraft,id:`j${scenario.jobs.length+1}`,location:{x:+jobDraft.x,y:+jobDraft.y},start_hour:+jobDraft.start_hour,end_hour:+jobDraft.end_hour}; delete job.x;delete job.y; compare({...scenario,jobs:[...scenario.jobs,job]}).catch(()=>setError('Please check the job details.'));};
+ const addTech=(event)=>{event.preventDefault(); const tech={...techDraft,id:`t${scenario.technicians.length+1}`,location:{x:+techDraft.x,y:+techDraft.y},skills:techDraft.skills.split(',').map(x=>x.trim()).filter(Boolean),shift_start:+techDraft.shift_start,shift_end:+techDraft.shift_end}; delete tech.x;delete tech.y; compare({...scenario,technicians:[...scenario.technicians,tech]}).catch(()=>setError('Please check the technician details.'));};
+ useEffect(()=>{load()},[]);
+ if(loading) return <main className="loading">Loading dispatch board…</main>;
+ if(error) return <main className="loading">{error}<button onClick={load}>Retry</button></main>;
+ const delta = comparison.optimal.metrics.fulfilled-comparison.greedy.metrics.fulfilled;
+ return <main><header><div><p className="eyebrow">DISPATCHLAB / DEMO ENVIRONMENT</p><h1>Resource allocation,<br/><em>made visible.</em></h1><p className="intro">A local field-service dispatch simulator comparing a fast greedy choice with a globally optimized batch assignment.</p></div><div className="header-actions"><button onClick={rerun}>↻ Re-run allocation</button><button className="secondary" onClick={load}>Reset sample</button></div></header>
+ <section className="summary"><div><span className="spark">✦</span><div><p className="eyebrow">SCENARIO</p><b>{scenario.technicians.length} technicians · {scenario.jobs.length} incoming jobs</b></div></div><p><b>{delta > 0 ? `Batch optimizer fulfills ${delta} additional job${delta>1?'s':''}.` : 'Both strategies fulfill the same number of jobs in this scenario.'}</b><br/>The batch strategy then minimizes total travel.</p></section>
+ <div className="maps"><Map scenario={scenario} output={comparison.greedy} label="STRATEGY 01"/><Map scenario={scenario} output={comparison.optimal} label="STRATEGY 02"/></div>
+ <section className="bottom"><div className="explain"><p className="eyebrow">WHY THE DECISION?</p><h2>Hard rules first.<br/><em>Distance second.</em></h2><p>Every assignment must match the required skill and fit entirely inside the technician’s shift. Among valid options, travel distance is the soft cost we minimize.</p><div className="rule"><b>Greedy</b><span>Prioritizes urgent jobs, then takes the nearest available match.</span></div><div className="rule"><b>Batch optimal</b><span>Evaluates valid combinations together: maximize fulfillment, then minimize distance.</span></div></div><div className="jobs"><p className="eyebrow">BATCH-OPTIMAL DISPATCH LOG</p><AssignmentList scenario={scenario} output={comparison.optimal}/></div></section>
+ <section className="playground"><div><p className="eyebrow">TRY YOUR OWN SCENARIO</p><h2>Change the dispatch board</h2><p>Coordinates use the 0–100 local grid. Add a scarce skill or an overlapping shift, then rerun to see how the strategies react.</p></div><div className="forms"><form onSubmit={addJob}><b>Add job</b><input value={jobDraft.title} onChange={change(setJobDraft,jobDraft,'title')} aria-label="Job title"/><select value={jobDraft.required_skill} onChange={change(setJobDraft,jobDraft,'required_skill')}><option>HVAC</option><option>Electrical</option><option>Plumbing</option><option>Network</option></select><select value={jobDraft.priority} onChange={change(setJobDraft,jobDraft,'priority')}><option>Critical</option><option>High</option><option>Normal</option></select><div className="input-row"><label>Start<input type="number" min="0" max="23" value={jobDraft.start_hour} onChange={change(setJobDraft,jobDraft,'start_hour')}/></label><label>End<input type="number" min="1" max="24" value={jobDraft.end_hour} onChange={change(setJobDraft,jobDraft,'end_hour')}/></label></div><div className="input-row"><label>X<input type="number" min="0" max="100" value={jobDraft.x} onChange={change(setJobDraft,jobDraft,'x')}/></label><label>Y<input type="number" min="0" max="100" value={jobDraft.y} onChange={change(setJobDraft,jobDraft,'y')}/></label></div><button>Add job & compare</button></form><form onSubmit={addTech}><b>Add technician</b><input value={techDraft.name} onChange={change(setTechDraft,techDraft,'name')} aria-label="Technician name"/><input value={techDraft.skills} onChange={change(setTechDraft,techDraft,'skills')} aria-label="Skills"/><small>Skills: comma-separated, e.g. HVAC, Electrical</small><div className="input-row"><label>Shift start<input type="number" min="0" max="23" value={techDraft.shift_start} onChange={change(setTechDraft,techDraft,'shift_start')}/></label><label>Shift end<input type="number" min="1" max="24" value={techDraft.shift_end} onChange={change(setTechDraft,techDraft,'shift_end')}/></label></div><div className="input-row"><label>X<input type="number" min="0" max="100" value={techDraft.x} onChange={change(setTechDraft,techDraft,'x')}/></label><label>Y<input type="number" min="0" max="100" value={techDraft.y} onChange={change(setTechDraft,techDraft,'y')}/></label></div><button>Add technician & compare</button></form></div></section>
+ <footer>Built with React + FastAPI · Spatial display uses local SVG, no API keys required.</footer></main>
+}
+createRoot(document.getElementById('root')).render(<App/>);
